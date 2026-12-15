@@ -21,8 +21,11 @@ if [ "${#paths[@]}" -eq 0 ]; then
 fi
 upstream=(--all)
 if [ -n "$UPSTREAM" ]; then upstream=(--upstream "$UPSTREAM"); fi
-# A store path (a pinned build in the cache) runs as is; anything else is a flake reference.
-tool="$flake#nix-cache"
-case "$flake" in /nix/store/*) tool="$flake" ;; esac
-nix --extra-experimental-features 'nix-command flakes' run "$tool" -- \
+# A store path (a pinned build in the cache) is fetched from the substituters and run as is;
+# anything else is a flake reference.
+case "$flake" in
+  /nix/store/*) nix-store --realise "$flake" > /dev/null; tool=("$flake/bin/dlpipe-nix-cache") ;;
+  *) tool=(nix --extra-experimental-features 'nix-command flakes' run "$flake#nix-cache" --) ;;
+esac
+"${tool[@]}" \
   push --secret-key-file "$key" "${upstream[@]}" "${paths[@]}"
