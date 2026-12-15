@@ -1,8 +1,10 @@
-# Builds every package of the root flake that isn't cached yet, one matrix job each, through
-# the nix-cache-build action (pull from the dlpipe cache, build, push what had to be built).
+# Every top-level folder with a flake.nix is a target: its packages are built and cached, one
+# matrix job per folder, through the nix-cache-build action (pull from the dlpipe cache, build,
+# push what had to be built). Packages already in the cache or cache.nixos.org are skipped.
+# To add a target, add a folder (see alejandra/ for wrapping another repo's flake).
 #
 #   push to main   build whatever changed
-#   schedule       refresh: `nix flake update`, commit flake.lock if upstream moved, rebuild
+#   schedule       refresh: `nix flake update` in every folder, commit the locks if upstream moved, rebuild
 #                  what that changed (nothing, if upstream hasn't moved)
 #   manual         optionally update first, or force every target
 #
@@ -17,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       update:
-        description: Update flake.lock first
+        description: Update every flake.lock first
         type: boolean
         default: false
       force:
@@ -26,7 +28,7 @@ on:
         default: false
 
 permissions:
-  contents: write # commit the refreshed flake.lock
+  contents: write # commit the refreshed flake.locks
 
 concurrency:
   group: build
@@ -42,15 +44,16 @@ jobs:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
 
-      - name: Refresh flake.lock
+      - name: Refresh the flake.locks
         id: update
         if: github.event_name == 'schedule' || inputs.update
         run: |
-          nix flake update
-          if ! git diff --quiet flake.lock; then
+          for f in */flake.nix; do nix flake update --flake "./${f%/flake.nix}"; done
+          if [ -n "$(git status --porcelain -- '*/flake.lock')" ]; then
+            git add -- '*/flake.lock'
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "flake.lock: update" flake.lock
+            git commit -m "flake.lock: update"
             git push
           fi
           echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -66,7 +69,7 @@ jobs:
     needs: plan
     # Also when plan failed only because some targets don't evaluate: the rest still build.
     if: ${{ !cancelled() && needs.plan.outputs.targets != '' && needs.plan.outputs.targets != '[]' }}
-    name: ${{ matrix.target }}
+    name: ${{ matrix.target.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
@@ -80,7 +83,7 @@ jobs:
           ref: ${{ needs.plan.outputs.ref }}
       - uses: ./.github/actions/nix-cache-build
         with:
-          installables: .#${{ matrix.target }}
+          installables: ${{ matrix.target.installables }}
           cache-url: ${{ vars.NIX_CACHE_URL }}
           cache-public-key: ${{ vars.NIX_CACHE_PUBLIC_KEY }}
           signing-key: ${{ secrets.NIX_SIGNING_KEY }}
