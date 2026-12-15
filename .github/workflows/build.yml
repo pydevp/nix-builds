@@ -1,0 +1,87 @@
+# Builds every package of the root flake that isn't cached yet, one matrix job each, through
+# the nix-cache-build action (pull from the dlpipe cache, build, push what had to be built).
+#
+#   push to main   build whatever changed
+#   schedule       refresh: `nix flake update`, commit flake.lock if upstream moved, rebuild
+#                  what that changed (nothing, if upstream hasn't moved)
+#   manual         optionally update first, or force every target
+#
+# Secrets: CF_ACCOUNT_ID, CF_API_TOKEN, NIX_SIGNING_KEY. Vars: NIX_CACHE_URL, NIX_CACHE_PUBLIC_KEY.
+name: build
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 */6 * * *" # refresh every 6 hours
+  workflow_dispatch:
+    inputs:
+      update:
+        description: Update flake.lock first
+        type: boolean
+        default: false
+      force:
+        description: Build every target, even those already cached
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # commit the refreshed flake.lock
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+      ref: ${{ steps.update.outputs.ref || github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+
+      - name: Refresh flake.lock
+        id: update
+        if: github.event_name == 'schedule' || inputs.update
+        run: |
+          nix flake update
+          if ! git diff --quiet flake.lock; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "flake.lock: update" flake.lock
+            git push
+          fi
+          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Plan
+        id: plan
+        env:
+          CACHE_URL: ${{ vars.NIX_CACHE_URL }}
+          FORCE: ${{ inputs.force || false }}
+        run: bash .github/scripts/plan.sh
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.targets != '[]'
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+      - uses: ./.github/actions/nix-cache-build
+        with:
+          installables: .#${{ matrix.target }}
+          cache-url: ${{ vars.NIX_CACHE_URL }}
+          cache-public-key: ${{ vars.NIX_CACHE_PUBLIC_KEY }}
+          signing-key: ${{ secrets.NIX_SIGNING_KEY }}
+          cloudflare-account-id: ${{ secrets.CF_ACCOUNT_ID }}
+          cloudflare-api-token: ${{ secrets.CF_API_TOKEN }}
