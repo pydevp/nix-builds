@@ -1,0 +1,76 @@
+name: dlpipe Nix cache push
+description: >-
+  Push Nix store paths to a public dlpipe binary cache: plain parts on a fleet of Cloudflare
+  Workers (static assets), indexed in D1. Paths cache.nixos.org already serves are skipped.
+  Needs Nix on the runner (e.g. cachix/install-nix-action) and, once, `dlpipe-nix-cache
+  deploy-front` to publish the cache's public URL.
+inputs:
+  paths:
+    description: Store paths or installables to push (with their closures), whitespace-separated.
+    default: ""
+  paths-file:
+    description: >-
+      A file of store paths to push too, one per line (for long lists, such as every path a build
+      produced). Nothing to push in either is not an error.
+    default: ""
+  signing-key:
+    description: Nix secret signing key (the contents of `nix key generate-secret`), from a secret.
+    required: true
+  cloudflare-account-id:
+    description: Cloudflare account id.
+    required: true
+  cloudflare-api-token:
+    description: API token with "Workers Scripts - Edit" and "D1 - Edit".
+    required: true
+  d1-database:
+    description: D1 database holding the index (created if missing).
+    default: dlpipe-nix-cache
+  worker-prefix:
+    description: >-
+      Fleet worker names are {prefix}00, {prefix}01, ... Use a fleet no other dlpipe index deploys
+      to: a deploy replaces a worker's whole asset set with what its own index knows.
+    default: nixc-
+  workers:
+    description: Number of workers in the fleet (the account's Free plan allows 100 Workers in all).
+    default: "24"
+  max-assets:
+    description: Assets per worker version (20000 on Free, 100000 on Paid).
+    default: "20000"
+  public-base:
+    description: Base URL of a worker's assets, {worker} standing for its name (default workers.dev).
+    default: ""
+  max-parts:
+    description: Parts per NAR at most (the front Worker fetches one subrequest per part; Free allows 50).
+    default: "45"
+  upstream:
+    description: Skip paths this cache already serves; empty pushes whole closures.
+    default: https://cache.nixos.org
+  dlpipe:
+    description: >-
+      A store path of a dlpipe-nix-cache build to fetch from the substituters (default a build
+      pinned in the cache), or a flake reference that has a nix-cache package.
+    default: /nix/store/d4cdaizqil2j3513hxkma16205lx6hr1-dlpipe-nix-cache-0.1.0
+runs:
+  using: composite
+  steps:
+    - name: Push to the dlpipe cache
+      shell: bash
+      env:
+        CF_ACCOUNT_ID: ${{ inputs.cloudflare-account-id }}
+        CF_API_TOKEN: ${{ inputs.cloudflare-api-token }}
+        DLPIPE_PLAIN: "1"
+        DLPIPE_D1: ${{ inputs.d1-database }}
+        DLPIPE_WORKER_PREFIX: ${{ inputs.worker-prefix }}
+        DLPIPE_WORKERS: ${{ inputs.workers }}
+        DLPIPE_MAX_ASSETS: ${{ inputs.max-assets }}
+        DLPIPE_PUBLIC_BASE: ${{ inputs.public-base }}
+        DLPIPE_NIX_MAX_PARTS: ${{ inputs.max-parts }}
+        DLPIPE_SPOOL: ${{ runner.temp }}/dlpipe-spool
+        NIX_SIGNING_KEY: ${{ inputs.signing-key }}
+        PUSH_PATHS: ${{ inputs.paths }}
+        PATHS_FILE: ${{ inputs.paths-file }}
+        UPSTREAM: ${{ inputs.upstream }}
+        DLPIPE_FLAKE: ${{ inputs.dlpipe }}
+        ACTION_REPO: ${{ github.action_repository }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: bash "$GITHUB_ACTION_PATH/push.sh"
