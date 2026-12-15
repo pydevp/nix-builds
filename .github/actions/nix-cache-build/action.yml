@@ -70,7 +70,7 @@ runs:
     # Pull: the dlpipe cache as a substituter. Nix checks every path against the public key.
     - name: Install Nix
       if: inputs.install-nix == 'true'
-      uses: cachix/install-nix-action@v31
+      uses: cachix/install-nix-action@v32
       with:
         extra_nix_config: |
           max-jobs = auto
