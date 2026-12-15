@@ -12,6 +12,9 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
+    alejandra.url = "github:kamadorueda/alejandra";
+    alejandra.inputs.nixpkgs.follows = "nixpkgs";
+
     # some-tool.url = "github:owner/some-tool";
     # Optional: build it against our nixpkgs, so its dependencies come from cache.nixos.org.
     # some-tool.inputs.nixpkgs.follows = "nixpkgs";
@@ -31,6 +34,7 @@
 
       # name = inputs.<input>.packages.${system}.<package>;
       external = {
+        alejandra = inputs.alejandra.packages.${system}.default;
         # some-tool = inputs.some-tool.packages.${system}.default;
       };
     in

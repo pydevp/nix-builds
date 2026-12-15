@@ -8,8 +8,10 @@ caches=()
 [ -n "${CACHE_URL:-}" ] && caches+=("${CACHE_URL%/}")
 caches+=(https://cache.nixos.org)
 
-outs=$(nix --extra-experimental-features 'nix-command flakes' eval --json ".#packages.$system" \
-  --apply 'builtins.mapAttrs (_: p: p.outPath)')
+nix=(nix --extra-experimental-features 'nix-command flakes')
+# Each target is evaluated on its own, so one that no longer evaluates (say, after a refresh)
+# is reported and skipped instead of holding back the rest.
+mapfile -t names < <("${nix[@]}" eval --json ".#packages.$system" --apply builtins.attrNames | jq -r '.[]')
 
 cached() {
   local hash=$1 c
@@ -22,7 +24,14 @@ cached() {
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 printf '| target | store path | status |\n|---|---|---|\n' >> "$summary"
 todo=()
-while IFS=$'\t' read -r name out; do
+broken=0
+for name in "${names[@]}"; do
+  if ! out=$("${nix[@]}" eval --raw ".#packages.$system.$name.outPath" 2> "${TMPDIR:-/tmp}/eval-$name.log"); then
+    echo "::error title=$name does not evaluate::$(grep 'error: .' "${TMPDIR:-/tmp}/eval-$name.log" | tail -1 | sed 's/^ *//')"
+    printf '| %s | | **does not evaluate** |\n' "$name" >> "$summary"
+    broken=$((broken + 1))
+    continue
+  fi
   hash=$(basename "$out" | cut -d- -f1)
   if [ "${FORCE:-false}" != true ] && cached "$hash"; then
     status=cached
@@ -32,8 +41,10 @@ while IFS=$'\t' read -r name out; do
   fi
   echo "$name: $status ($out)"
   printf '| %s | `%s` | %s |\n' "$name" "$out" "$status" >> "$summary"
-done < <(jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<< "$outs")
+done
 
 targets=$(printf '%s\n' "${todo[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))')
 echo "targets: $targets"
 echo "targets=$targets" >> "${GITHUB_OUTPUT:-/dev/null}"
+# The others still build; the plan job shows red so a broken target gets noticed.
+[ "$broken" -eq 0 ] || { echo "$broken target(s) do not evaluate"; exit 1; }

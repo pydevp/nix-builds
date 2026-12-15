@@ -64,7 +64,8 @@ jobs:
 
   build:
     needs: plan
-    if: needs.plan.outputs.targets != '[]'
+    # Also when plan failed only because some targets don't evaluate: the rest still build.
+    if: ${{ !cancelled() && needs.plan.outputs.targets != '' && needs.plan.outputs.targets != '[]' }}
     name: ${{ matrix.target }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
